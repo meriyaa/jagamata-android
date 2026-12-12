@@ -5,6 +5,7 @@ import 'package:app_usage/app_usage.dart';
 import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 
@@ -72,6 +73,26 @@ class EditorialTypography {
         fontWeight: FontWeight.w500,
         color: EditorialPalette.ink,
       );
+}
+
+class LimeHighlightText extends StatelessWidget {
+  final String text;
+  final TextStyle style;
+
+  const LimeHighlightText({
+    super.key,
+    required this.text,
+    required this.style,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: EditorialPalette.lime,
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      child: Text(text, style: style),
+    );
+  }
 }
 
 class PixelGridBackdrop extends StatelessWidget {
@@ -307,7 +328,9 @@ class _HamsterOverlayWidgetState extends State<HamsterOverlayWidget>
   String _category = 'neutral';
   String _appLabel = 'STANDBY';
   bool _slouching = false;
+  bool _tooClose = false;
   bool _dismissedChomp = false;
+  bool _triggeredReturnHome = false;
 
   @override
   void initState() {
@@ -319,15 +342,32 @@ class _HamsterOverlayWidgetState extends State<HamsterOverlayWidget>
 
     _sub = FlutterOverlayWindow.overlayListener.listen((event) {
       if (event is Map) {
+        final nextSec = (event['seconds'] as int?) ?? 0;
+        final nextCategory = (event['category'] as String?) ?? 'neutral';
+        final nextChomp = (event['chompSec'] as int?) ?? 20;
+
+        final shouldEatApp = nextCategory == 'algorithmic' &&
+            nextSec >= nextChomp &&
+            !_dismissedChomp &&
+            !_triggeredReturnHome;
+
+        if (shouldEatApp) {
+          _triggeredReturnHome = true;
+          SystemNavigator.pop();
+        }
+
         setState(() {
-          final nextSec = (event['seconds'] as int?) ?? 0;
-          if (nextSec < _seconds) _dismissedChomp = false;
+          if (nextSec < _seconds || nextCategory != 'algorithmic') {
+            _dismissedChomp = false;
+            _triggeredReturnHome = false;
+          }
           _seconds = nextSec;
           _warnSec = (event['warnSec'] as int?) ?? 10;
-          _chompSec = (event['chompSec'] as int?) ?? 20;
-          _category = (event['category'] as String?) ?? 'neutral';
+          _chompSec = nextChomp;
+          _category = nextCategory;
           _appLabel = (event['appLabel'] as String?) ?? 'APP';
           _slouching = (event['slouching'] as bool?) ?? false;
+          _tooClose = (event['tooClose'] as bool?) ?? false;
         });
       }
     });
@@ -347,7 +387,9 @@ class _HamsterOverlayWidgetState extends State<HamsterOverlayWidget>
         !_dismissedChomp) {
       return MochiState.chomping;
     }
-    if ((_category == 'algorithmic' && _seconds >= _warnSec) || _slouching) {
+    if ((_category == 'algorithmic' && _seconds >= _warnSec) ||
+        _slouching ||
+        _tooClose) {
       return MochiState.nibbling;
     }
     return MochiState.peeking;
@@ -381,7 +423,7 @@ class _HamsterOverlayWidgetState extends State<HamsterOverlayWidget>
                           color: EditorialPalette.lime,
                           padding: const EdgeInsets.symmetric(
                               horizontal: 6, vertical: 2),
-                          child: Text('FEED INTERRUPTED // $_appLabel',
+                          child: Text('APP EATEN // $_appLabel',
                               style: EditorialTypography.microMono),
                         ),
                         AnimatedBuilder(
@@ -395,12 +437,12 @@ class _HamsterOverlayWidgetState extends State<HamsterOverlayWidget>
                       ],
                     ),
                     const SizedBox(height: 12),
-                    Text('Mochi ate your feed so your eyes can rest.',
+                    Text('Mochi ate $_appLabel & sent you back.',
                         style: EditorialTypography.sectionTitle
                             .copyWith(fontSize: 22)),
                     const SizedBox(height: 8),
                     Text(
-                      'Algorithmic scroll hit ${_seconds}s. Look 20 feet away for 20 seconds and sit up straight.',
+                      'Doomscroll limit (${_seconds}s) reached. Rest your eyes 20 ft away for 20s and sit tall.',
                       style: EditorialTypography.bodyCopy,
                     ),
                     const SizedBox(height: 16),
@@ -413,9 +455,13 @@ class _HamsterOverlayWidgetState extends State<HamsterOverlayWidget>
                           shape: const RoundedRectangleBorder(
                               borderRadius: BorderRadius.zero),
                         ),
-                        onPressed: () =>
-                            setState(() => _dismissedChomp = true),
-                        child: Text('EYE BREAK COMPLETE // RESUME',
+                        onPressed: () {
+                          setState(() {
+                            _dismissedChomp = true;
+                            _triggeredReturnHome = false;
+                          });
+                        },
+                        child: Text('BREAK DONE // DISMISS CHOMP',
                             style: EditorialTypography.microMono
                                 .copyWith(color: EditorialPalette.lime)),
                       ),
@@ -431,13 +477,12 @@ class _HamsterOverlayWidgetState extends State<HamsterOverlayWidget>
 
     final isNibbling = state == MochiState.nibbling;
     final isSleeping = state == MochiState.sleeping;
+    final postureAlertLabel = _slouching
+        ? 'SLOUCHING! *NIBBLE*'
+        : (_tooClose ? 'TOO CLOSE! *NIBBLE*' : 'DOOMSCROLL! *NIBBLE*');
     final headline = isSleeping
-        ? 'PRODUCTIVE APP — MOCHI ASLEEP'
-        : isNibbling
-            ? (_slouching
-                ? 'SLOUCHING! MOCHI NIBBLING'
-                : 'DOOMSCROLLING! *NIBBLE*')
-            : '$_appLabel · ${_seconds}s';
+        ? 'STUDY MODE — MOCHI ASLEEP'
+        : (isNibbling ? postureAlertLabel : '$_appLabel · ${_seconds}s');
 
     return Material(
       color: Colors.transparent,
@@ -450,7 +495,7 @@ class _HamsterOverlayWidgetState extends State<HamsterOverlayWidget>
             return Transform.translate(
               offset: Offset(dx, 0),
               child: Container(
-                width: 214,
+                width: 224,
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 decoration: BoxDecoration(
                   color: isNibbling
@@ -530,6 +575,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   static const _algorithmicPkgs = {
     'com.instagram.android': 'INSTAGRAM',
     'com.zhiliaoapp.musically': 'TIKTOK',
+    'com.ss.android.ugc.trill': 'TIKTOK',
     'com.google.android.youtube': 'YOUTUBE',
     'com.twitter.android': 'X / TWITTER',
     'com.reddit.frontpage': 'REDDIT',
@@ -549,12 +595,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
   bool _demoFastMode = true;
   int _doomscrollSeconds = 0;
 
+  // Smoothed posture & proximity metrics + user calibration baseline
+  double? _baselinePitch;
+  double? _baselineRatio;
+  double _smoothPitch = 0;
+  double _smoothRatio = 0;
+  int _badPostureFrames = 0;
+
   String _appLabel = 'STANDBY';
   AppCategory _category = AppCategory.neutral;
   bool _isSlouching = false;
   bool _isTooClose = false;
-  double _pitchDeg = 0;
-  double _ratio = 0;
   String _postureMsg = 'CAMERA STANDBY';
   String? _bannerError;
 
@@ -618,24 +669,66 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             );
             final faces = await _detector.processImage(input);
-            if (mounted && faces.isNotEmpty) {
-              final f = faces.first;
-              final p = f.headEulerAngleX ?? 0;
-              final r = img.width <= 0
-                  ? 0.0
-                  : (f.boundingBox.width / img.width).clamp(0.0, 1.0);
+            if (!mounted) return;
+
+            if (faces.isEmpty) {
+              _badPostureFrames = 0;
               setState(() {
-                _pitchDeg = p;
-                _ratio = r;
-                _isSlouching = p < -17.5;
-                _isTooClose = r > 0.44;
-                _postureMsg = _isSlouching
-                    ? 'TECH-NECK ALERT // SIT UPRIGHT'
-                    : (_isTooClose
-                        ? 'TOO CLOSE TO EYES'
-                        : 'POSTURE NOMINAL');
+                _isSlouching = false;
+                _isTooClose = false;
+                _postureMsg = 'NO FACE IN FRAME';
               });
+              return;
             }
+
+            final f = faces.first;
+            final rawPitch = f.headEulerAngleX ?? 0;
+            // Use the longer frame dimension for stable orientation-independent ratio
+            final maxDim = math.max(img.width.toDouble(), img.height.toDouble());
+            final rawRatio = maxDim <= 0
+                ? 0.0
+                : (f.boundingBox.width / maxDim).clamp(0.0, 1.0);
+
+            _baselinePitch ??= rawPitch;
+            _baselineRatio ??= rawRatio;
+
+            // Exponential moving average so single-frame jitter doesn't cause false alarms
+            _smoothPitch = (_smoothPitch * 0.7) + (rawPitch * 0.3);
+            _smoothRatio = (_smoothRatio * 0.7) + (rawRatio * 0.3);
+
+            final pitchDrop = _smoothPitch - _baselinePitch!;
+            final ratioGain = _smoothRatio - _baselineRatio!;
+
+            final rawBad = (pitchDrop < -11.0) ||
+                (_smoothPitch < -18.0) ||
+                (ratioGain > 0.14) ||
+                (_smoothRatio > 0.48);
+
+            if (rawBad) {
+              _badPostureFrames++;
+            } else {
+              _badPostureFrames = math.max(0, _badPostureFrames - 1);
+            }
+
+            final confirmedBad = _badPostureFrames >= 4;
+            final slouchNow = confirmedBad &&
+                (pitchDrop < -11.0 || _smoothPitch < -18.0);
+            final closeNow = confirmedBad &&
+                (ratioGain > 0.14 || _smoothRatio > 0.48);
+
+            setState(() {
+              _isSlouching = slouchNow;
+              _isTooClose = closeNow;
+              if (slouchNow && closeNow) {
+                _postureMsg = 'SLOUCH + TOO CLOSE // SIT UPRIGHT';
+              } else if (slouchNow) {
+                _postureMsg = 'TECH-NECK ALERT // SIT UPRIGHT';
+              } else if (closeNow) {
+                _postureMsg = 'SCREEN TOO CLOSE // PULL BACK';
+              } else {
+                _postureMsg = 'POSTURE NOMINAL';
+              }
+            });
           }
         } catch (e) {
           if (mounted) setState(() => _bannerError = 'Camera stream: $e');
@@ -653,11 +746,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  void _recalibratePosture() {
+    setState(() {
+      _baselinePitch = _smoothPitch == 0 ? null : _smoothPitch;
+      _baselineRatio = _smoothRatio == 0 ? null : _smoothRatio;
+      _badPostureFrames = 0;
+      _isSlouching = false;
+      _isTooClose = false;
+      _postureMsg = 'BASELINE CALIBRATED TO CURRENT POSTURE';
+    });
+  }
+
   Future<void> _pollApp() async {
     try {
       final now = DateTime.now();
       final stats = await AppUsage()
-          .getAppUsage(now.subtract(const Duration(seconds: 15)), now);
+          .getAppUsage(now.subtract(const Duration(seconds: 20)), now);
       if (stats.isEmpty) {
         _category = AppCategory.neutral;
         _appLabel = 'JAGAMATA IDLE';
@@ -721,6 +825,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           'category': _category.name,
           'appLabel': _appLabel,
           'slouching': _isSlouching,
+          'tooClose': _isTooClose,
         });
         if (mounted) setState(() {});
       });
@@ -748,25 +853,49 @@ class _DashboardScreenState extends State<DashboardScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('JAGAMATA // SINGLE-FILE',
+                  Text('JAGAMATA // EDITORIAL v1.2',
                       style: EditorialTypography.microMono),
                   Container(
-                    color: _guardianActive
-                        ? EditorialPalette.lime
-                        : EditorialPalette.paper,
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: _guardianActive
+                          ? EditorialPalette.lime
+                          : EditorialPalette.paper,
+                      border: Border.all(color: EditorialPalette.hairline),
+                    ),
                     child: Text(
-                      _guardianActive ? 'ACTIVE' : 'STANDBY',
+                      _guardianActive ? 'GUARD: ACTIVE' : 'GUARD: STANDBY',
                       style: EditorialTypography.microMono.copyWith(fontSize: 9),
                     ),
                   ),
                 ],
               ),
               const Divider(color: EditorialPalette.hairline, height: 18),
-              Text('Anti-doomscroll & posture guard for real apps.',
-                  style: EditorialTypography.displayHero),
-              const SizedBox(height: 12),
+              Wrap(
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text('An ', style: EditorialTypography.displayHero),
+                  LimeHighlightText(
+                    text: 'anti-doomscroll',
+                    style: EditorialTypography.displayHero,
+                  ),
+                  Text(' & ', style: EditorialTypography.displayHero),
+                  LimeHighlightText(
+                    text: 'posture guard',
+                    style: EditorialTypography.displayHero,
+                  ),
+                  Text(' for real apps.',
+                      style: EditorialTypography.displayHero),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'Separates study tools from algorithmic feeds, watches neck tilt & eye distance, and chomps over-scrolling apps.',
+                style: EditorialTypography.bodyCopy,
+              ),
+              const SizedBox(height: 14),
               if (_bannerError != null) ...[
                 BrutalistBox(
                   backgroundColor: EditorialPalette.lime,
@@ -776,20 +905,99 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
                 const SizedBox(height: 12),
               ],
+              Row(
+                children: [
+                  Expanded(
+                    child: BrutalistBox(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('ACTIVE CONTEXT',
+                              style: EditorialTypography.microMono.copyWith(
+                                  fontSize: 9,
+                                  color: EditorialPalette.mutedInk)),
+                          const SizedBox(height: 4),
+                          Text(
+                            _appLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: EditorialTypography.sectionTitle,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'CLASS: ${_category.name.toUpperCase()}',
+                            style: EditorialTypography.microMono.copyWith(
+                              fontSize: 9.5,
+                              color: _category == AppCategory.productive
+                                  ? EditorialPalette.safeGreen
+                                  : EditorialPalette.alertOrange,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: BrutalistBox(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('SCROLL TIMER',
+                              style: EditorialTypography.microMono.copyWith(
+                                  fontSize: 9,
+                                  color: EditorialPalette.mutedInk)),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${_doomscrollSeconds}s / ${_chompSec}s',
+                            style: EditorialTypography.sectionTitle,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'NIBBLE @ ${_warnSec}s · EAT @ ${_chompSec}s',
+                            style: EditorialTypography.microMono
+                                .copyWith(fontSize: 9),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
               BrutalistBox(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('ACTIVE APP: $_appLabel (${_category.name.toUpperCase()})',
-                        style: EditorialTypography.sectionTitle),
-                    const SizedBox(height: 6),
-                    Text(
-                        'DOOMSCROLL TIMER: ${_doomscrollSeconds}s / ${_chompSec}s (WARN @ ${_warnSec}s)',
-                        style: EditorialTypography.microMono),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text('POSTURE & EYE DISTANCE',
+                            style: EditorialTypography.microMono.copyWith(
+                                fontSize: 9,
+                                color: EditorialPalette.mutedInk)),
+                        TextButton(
+                          onPressed: _recalibratePosture,
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 2),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            backgroundColor: EditorialPalette.lime,
+                            shape: const RoundedRectangleBorder(
+                                borderRadius: BorderRadius.zero),
+                          ),
+                          child: Text('CALIBRATE GOOD POSTURE',
+                              style: EditorialTypography.microMono
+                                  .copyWith(fontSize: 9)),
+                        ),
+                      ],
+                    ),
                     const SizedBox(height: 6),
                     Text(_postureMsg, style: EditorialTypography.bodyCopy),
+                    const SizedBox(height: 4),
                     Text(
-                      'PITCH: ${_pitchDeg.toStringAsFixed(1)}° // PROXIMITY: ${(_ratio * 100).toStringAsFixed(0)}%',
+                      'PITCH: ${_smoothPitch.toStringAsFixed(1)}°  //  EYE RATIO: ${(_smoothRatio * 100).toStringAsFixed(0)}%',
                       style: EditorialTypography.microMono
                           .copyWith(color: EditorialPalette.mutedInk),
                     ),
@@ -799,12 +1007,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
               const SizedBox(height: 12),
               BrutalistBox(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text('DEMO SPEED (10S / 20S)',
-                        style: EditorialTypography.microMono),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('DEMO SPEED (10S / 20S)',
+                            style: EditorialTypography.microMono),
+                        Text(
+                          _demoFastMode
+                              ? 'Fast mode: Nibble 10s, Eat app 20s'
+                              : 'Standard mode: Nibble 10m, Eat app 20m',
+                          style: EditorialTypography.microMono.copyWith(
+                              fontSize: 9, color: EditorialPalette.mutedInk),
+                        ),
+                      ],
+                    ),
                     Switch(
                       value: _demoFastMode,
                       activeTrackColor: EditorialPalette.lime,
@@ -820,10 +1040,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 height: 52,
                 child: ElevatedButton(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: EditorialPalette.ink,
-                    foregroundColor: EditorialPalette.lime,
+                    backgroundColor: _guardianActive
+                        ? EditorialPalette.paper
+                        : EditorialPalette.ink,
+                    foregroundColor: _guardianActive
+                        ? EditorialPalette.ink
+                        : EditorialPalette.lime,
                     shape: const RoundedRectangleBorder(
-                        borderRadius: BorderRadius.zero),
+                      borderRadius: BorderRadius.zero,
+                      side: BorderSide(
+                          color: EditorialPalette.hairline, width: 1.5),
+                    ),
                   ),
                   onPressed: _toggleGuardian,
                   child: Text(
@@ -831,7 +1058,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ? 'STOP MOCHI OVERLAY'
                         : 'LAUNCH MOCHI OVERLAY',
                     style: EditorialTypography.microMono.copyWith(
-                        color: EditorialPalette.lime,
+                        color: _guardianActive
+                            ? EditorialPalette.ink
+                            : EditorialPalette.lime,
                         fontSize: 11,
                         fontWeight: FontWeight.w800),
                   ),
